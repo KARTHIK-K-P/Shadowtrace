@@ -1,0 +1,9 @@
+node_modules/
+client/node_modules/
+client/dist/
+.env
+.venv/
+__pycache__/
+*.pyc
+.shadowtrace_agent.json
+uploads/

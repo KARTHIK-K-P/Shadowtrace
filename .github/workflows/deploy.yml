@@ -1,0 +1,104 @@
+name: Build, Test & Deploy ShadowTrace to cPanel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install client dependencies
+        run: npm --prefix client ci
+
+      - name: Build React frontend
+        run: npm run build
+
+      - name: Run backend syntax & unit tests
+        env:
+          SECRET_KEY: ci-test-secret-key-not-for-production-use-00000000
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_SECRET_KEY: sb_secret_ci_dummy_key
+          SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_dummy_key
+          APP_BASE_URL: https://example.com
+          SHADOWTRACE_NO_LISTEN: '1'
+          AUTO_START_HELPER: 'false'
+        run: |
+          node --check server/index.js server/authSecurity.js server/config.js server/reputation.js server/session.js
+          node --test tests/shadowtrace.test.mjs
+
+      - name: Prepare production package
+        run: |
+          mkdir -p deploy_pkg/client
+          cp app.cjs package.json package-lock.json deploy_pkg/
+          cp -r server static deploy_pkg/
+          cp -r client/dist deploy_pkg/client/dist
+
+      - name: Upload deploy artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shadowtrace-prod-bundle
+          path: deploy_pkg/
+          retention-days: 7
+
+  deploy_cpanel_ssh:
+    needs: build_and_test
+    runs-on: ubuntu-latest
+    # Runs automatically once CPANEL_HOST & CPANEL_SSH_KEY secrets are configured in GitHub
+    if: ${{ vars.DEPLOY_METHOD != 'ftp' }}
+    steps:
+      - name: Check SSH secrets configured
+        id: check
+        env:
+          HAS_HOST: ${{ secrets.CPANEL_HOST != '' }}
+          HAS_KEY: ${{ secrets.CPANEL_SSH_KEY != '' }}
+        run: |
+          if [ "$HAS_HOST" = "true" ] && [ "$HAS_KEY" = "true" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping SSH deploy: set CPANEL_HOST, CPANEL_SSH_USER, CPANEL_SSH_PORT, CPANEL_APP_DIR, and CPANEL_SSH_KEY in GitHub Secrets."
+          fi
+
+      - name: Download built bundle
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: shadowtrace-prod-bundle
+          path: deploy_pkg/
+
+      - name: Deploy over SSH + rsync & restart Passenger
+        if: steps.check.outputs.ready == 'true'
+        env:
+          SSH_KEY: ${{ secrets.CPANEL_SSH_KEY }}
+          HOST: ${{ secrets.CPANEL_HOST }}
+          USER: ${{ secrets.CPANEL_SSH_USER }}
+          PORT: ${{ secrets.CPANEL_SSH_PORT || '22' }}
+          APP_DIR: ${{ secrets.CPANEL_APP_DIR }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/cpanel_deploy
+          chmod 600 ~/.ssh/cpanel_deploy
+          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/cpanel_deploy -p "$PORT" "$USER@$HOST" "mkdir -p '$APP_DIR/tmp'"
+          rsync -az --delete \
+            --exclude='.env' \
+            --exclude='node_modules' \
+            --exclude='tmp' \
+            -e "ssh -i ~/.ssh/cpanel_deploy -p $PORT" \
+            deploy_pkg/ "$USER@$HOST:$APP_DIR/"
+          ssh -i ~/.ssh/cpanel_deploy -p "$PORT" "$USER@$HOST" \
+            "cd '$APP_DIR' && npm ci --omit=dev && mkdir -p tmp && touch tmp/restart.txt"

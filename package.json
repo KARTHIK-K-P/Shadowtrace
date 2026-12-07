@@ -1,0 +1,36 @@
+{
+  "name": "shadowtrace",
+  "version": "2.0.0",
+  "description": "ShadowTrace — Real-time IP, Domain, URL & File Hash Threat Intelligence (Express + React)",
+  "type": "module",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c orange,cyan \"node server/index.js\" \"npm --prefix client run dev\"",
+    "dev:server": "node server/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "node server/index.js",
+    "install:all": "npm install && npm --prefix client install"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.49.1",
+    "adm-zip": "^0.5.16",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "multer": "^2.5.0",
+    "pdf-parse": "^1.1.1",
+    "sharp": "^0.33.5",
+    "ws": "^8.23.1",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
